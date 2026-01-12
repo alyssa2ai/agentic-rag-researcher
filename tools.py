@@ -5,6 +5,8 @@ This module provides the tools used by the research agent:
 - search_tool: Web search via DuckDuckGo
 - wiki_tool: Wikipedia lookups
 - save_tool: Persistent file storage
+- save_to_knowledge_base: Save research to vector database (RAG)
+- search_knowledge_base: Semantic search through past research (RAG)
 
 Author: Alyssa
 License: MIT
@@ -15,6 +17,8 @@ from langchain_community.utilities import WikipediaAPIWrapper
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 from datetime import datetime
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_chroma import Chroma
 
 
 # --- Tool Input Schemas ---
@@ -31,6 +35,11 @@ class WikiInput(BaseModel):
 class SaveInput(BaseModel):
     """Input schema for file saving tool."""
     data: str = Field(description="The structured research data to save to a text file.")
+
+
+class KnowledgeBaseInput(BaseModel):
+    """Input schema for knowledge base operations."""
+    content: str = Field(description="The content to save or search for in the knowledge base.")
 
 
 # --- Tool Functions and Definitions ---
@@ -103,3 +112,50 @@ def wiki_lookup(query: str) -> str:
 
 
 wiki_tool = wiki_lookup
+
+
+# --- Vector Database Setup for RAG ---
+# Initialize embedding model (converts text to 384-dimensional vectors)
+# Using lazy initialization to avoid downloading on module import
+embeddings = None
+vector_db = None
+
+def _initialize_rag():
+    """Initialize RAG system on first use (lazy loading)."""
+    global embeddings, vector_db
+    if embeddings is None:
+        print("[RAG] Initializing embeddings... (first time only, please wait)")
+        embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+        vector_db = Chroma(persist_directory="./research_db", embedding_function=embeddings)
+        print("[RAG] Embeddings ready!")
+
+
+@tool
+def save_to_knowledge_base(content: str) -> str:
+    """
+    Saves important research findings to the long-term vector knowledge base.
+    
+    Use this tool to store research discoveries in a semantic database that can
+    be searched later using natural language queries. The content is converted
+    to vectors for similarity-based retrieval.
+    """
+    _initialize_rag()
+    vector_db.add_texts([content])
+    return "Successfully saved to knowledge base. This information can now be retrieved through semantic search."
+
+
+@tool
+def search_knowledge_base(content: str) -> str:
+    """
+    Searches the local knowledge base for previously researched information.
+    
+    Use this tool to find relevant past research using semantic similarity.
+    This performs better than keyword search because it understands meaning.
+    For example, searching "plant diseases" will find info about "leaf infections".
+    """
+    _initialize_rag()
+    if vector_db is None:
+        return "Knowledge base not initialized. No information available yet."
+    docs = vector_db.similarity_search(content, k=3)
+    results = "\n\n".join([doc.page_content for doc in docs])
+    return results if results else "No relevant information found in local memory."

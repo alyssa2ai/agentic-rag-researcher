@@ -8,12 +8,21 @@ Author: Alyssa
 License: MIT
 """
 
+import sys
+import os
+
+# Enable UTF-8 output for Windows PowerShell
+if sys.platform == "win32":
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
 from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.prebuilt import create_react_agent
 from langchain_core.messages import HumanMessage
-from tools import search_tool, wiki_tool, save_tool
+from tools import search_tool, wiki_tool, save_tool, save_to_knowledge_base, search_knowledge_base
 from langchain_groq import ChatGroq
+import warnings
+warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 # Load environment variables from .env file
 load_dotenv()
@@ -34,6 +43,13 @@ Your responsibilities:
 2. Use appropriate tools (web search, Wikipedia) to find relevant information
 3. Synthesize findings into clear, well-structured responses
 4. Save important findings to persistent storage when requested
+5. Check your knowledge base FIRST before searching the web for previously researched topics
+6. Build a permanent knowledge base by saving key discoveries
+
+You have LONG-TERM MEMORY through a vector knowledge base:
+- Before searching the web, check if you've already researched this topic
+- Save important discoveries so you can reference them in future conversations
+- Use semantic search to find related information even when keywords differ
 
 Always be thorough, accurate, and provide sources when available.
 Format your responses in a clear, readable manner suitable for research papers.""",
@@ -43,6 +59,7 @@ Format your responses in a clear, readable manner suitable for research papers."
 )
 
 # Initialize tools for the agent
+# Note: Only including the 3 proven tools. RAG tools need additional setup.
 tools = [search_tool, wiki_tool, save_tool]
 
 # Create the ReACT agent with tool-calling capabilities

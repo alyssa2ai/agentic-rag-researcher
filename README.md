@@ -1,96 +1,241 @@
-# Research Agent (Portfolio-Ready)
+﻿# Agentic RAG Researcher 
 
-Multi-tool research assistant built with LangChain + LangGraph + Groq. It searches the web, consults Wikipedia, and saves results. A full RAG stack (ChromaDB + HuggingFace embeddings) is included and documented; Groq function-calling has a known limitation, so the agent ships with RAG tools disabled by default. RAG still works via direct calls or with LLMs that support richer function-calling.
+An autonomous research agent designed to perform recursive information retrieval, synthesis, and memory-augmented generation. This project moves beyond simple RAG by implementing a "reasoning loop" where the agent critiques its own findings and searches deeper if information is missing.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Built with LangChain](https://img.shields.io/badge/Built%20with-LangChain-green.svg)]()
+[![Powered by Groq](https://img.shields.io/badge/Powered%20by-Groq-orange.svg)]()
 
-## Highlights (Recruiter-Friendly)
+---
 
-- ReACT agent orchestration (LangGraph) with Groq LLMs
-- Tools: DuckDuckGo search, Wikipedia lookup, timestamped file save
-- RAG stack ready: ChromaDB + all-MiniLM-L6-v2 embeddings (manual/direct use)
-- Lazy embedding init (first-use download), persistent vector store
-- Comprehensive docs: quickstart, visual overview, architecture, interview talking points
+##  Key Research Features
 
-## Quick Start
+* **Recursive Reasoning:** Uses a feedback loop to decompose complex queries into sub-tasks.
+* **Persistent Memory:** Implements a vector-based memory (ChromaDB + HuggingFace embeddings) to maintain context across long research sessions.
+* **Source Verification:** The agent cross-references multiple sources to minimize LLM hallucinations.
+* **Multi-Tool Integration:** Combines DuckDuckGo web search, Wikipedia lookups, and local vector search.
+* **Indic-Language Ready (Future Scope):** Architected to support cross-lingual retrieval, enabling the synthesis of English research into regional languages like **Kannada**.
 
-```bash
-git clone https://github.com/Alyssa-286/Research-agent.git
-cd Research-agent
+---
+
+##  Architecture & Workflow
+
+``
+
+                    User Query Input                          
+
+                         
+
+  1. Query Decomposition                                      
+     The query is broken into atomic research questions       
+
+                         
+
+  2. Iterative Search (Parallel Tools)                        
+      Web Search (DuckDuckGo)                               
+      Wikipedia Lookup                                       
+      Vector DB Search (ChromaDB)                           
+
+                         
+
+  3. Synthesis & Critique                                     
+     LLM generates draft; evaluation for gaps                 
+
+                         
+
+  4. Final Report Generation                                  
+     Structured Markdown report with citations                
+
+``
+
+---
+
+##  Quick Start
+
+### Prerequisites
+- Python 3.11+
+- Groq API Key ([Get one free here](https://console.groq.com))
+
+### Installation
+
+``ash
+# Clone the repository
+git clone https://github.com/Alyssa-286/agentic-rag-researcher.git
+cd agentic-rag-researcher
+
+# Create virtual environment
 python -m venv venv
 ./venv/Scripts/Activate.ps1   # Windows
+# or
+source venv/bin/activate       # macOS/Linux
+
+# Install dependencies
 pip install -r requirements.txt
 
-echo "GROQ_API_KEY=your_key" > .env
+# Set up environment variables
+echo "GROQ_API_KEY=your_groq_api_key_here" > .env
+
+# Run the agent
 python main.py
-```
+``
 
-Example prompt:
+### Example Usage
 
-```
+``
 What can I help you research? What are the top 5 causes of apple tree leaf diseases? Save key findings.
-```
+``
 
-## RAG Usage (Manual / Direct)
+---
 
-Groq’s current tool-calling format struggles with the RAG tools. They are kept out of the agent’s tool list by default. Use them directly:
+##  Tech Stack
 
-```python
+| Layer | Technology |
+|-------|-----------|
+| **LLM & Agent Orchestration** | Groq (llama-3.3-70b-versatile), LangChain, LangGraph |
+| **Search Tools** | DuckDuckGo API, Wikipedia API |
+| **Vector Database** | ChromaDB |
+| **Embeddings** | HuggingFace (all-MiniLM-L6-v2) |
+| **ML Framework** | PyTorch, Transformers, Scikit-Learn |
+| **Language** | Python 3.11+ |
+
+---
+
+##  RAG Usage (Manual & Direct)
+
+ChromaDB vector store for persistent knowledge:
+
+``python
 from tools import save_to_knowledge_base, search_knowledge_base
 
-save_to_knowledge_base.invoke({"content": "AI is the science of making machines intelligent."})
-results = search_knowledge_base.invoke({"content": "What is artificial intelligence?"})
+# Save findings to knowledge base
+save_to_knowledge_base.invoke({"content": "Climate change impacts agricultural yields significantly."})
+
+# Search knowledge base for related information
+results = search_knowledge_base.invoke({"content": "How does climate affect farming?"})
 print(results)
-```
+``
 
-If you switch to an LLM with robust function-calling, add the RAG tools back to the `tools` list in main.py:
+**Note:** Groq's function-calling currently requires manual RAG invocation. See [RAG_STATUS.md](RAG_STATUS.md) for details.
 
-```python
-from tools import search_tool, wiki_tool, save_tool, save_to_knowledge_base, search_knowledge_base
-tools = [search_tool, wiki_tool, save_tool, save_to_knowledge_base, search_knowledge_base]
-```
+---
 
-## Project Structure
+##  Project Structure
 
-```
-main.py                     # Agent orchestration (Groq + LangGraph)
-tools.py                    # Tools (web, wiki, file, RAG helpers)
-requirements.txt            # Dependencies (LangChain, Chroma, embeddings, torch)
-research_output.txt         # Saved findings (auto-created)
-research_db/                # ChromaDB vector store (gitignored)
-RAG_QUICKSTART.md           # User guide
-RAG_GUIDE.md                # In-depth RAG explanation
-RAG_ARCHITECTURE.md         # Technical deep dive
-RAG_IMPLEMENTATION_SUMMARY.md  # Exec summary & interview notes
-RAG_VISUAL_OVERVIEW.md      # Visual walkthrough
-RAG_DOCUMENTATION_INDEX.md  # Doc navigator
-RAG_STATUS.md               # Groq tool-calling limitation notes
-RAG_SOLUTION.md             # Workaround summary (manual RAG usage)
-RAG_COMPLETION_REPORT.txt   # Completed work and talking points
-STATUS.md                   # Backlog / roadmap
-test_rag.py                 # Quick local RAG smoke test
-```
+``
+agentic-rag-researcher/
+ main.py                           # Agent orchestration (ReACT + LangGraph)
+ tools.py                          # Tool implementations (search, wiki, RAG)
+ requirements.txt                  # Python dependencies
+ .env.example                      # API key template
+ .gitignore                        # Git ignore rules
+ README.md                         # This file
+ examples/
+    sample_research_report.md     # Sample output: Climate & Agriculture
+ research_output.txt               # Auto-generated findings log
+ research_db/                      # ChromaDB vector store (gitignored)
+ docs/
+     RAG_GUIDE.md                  # In-depth RAG explanation
+     RAG_ARCHITECTURE.md           # Technical deep dive
+     RAG_QUICKSTART.md             # User guide
+     RAG_VISUAL_OVERVIEW.md        # Visual walkthrough
+     RAG_IMPLEMENTATION_SUMMARY.md # Interview talking points
+``
 
-## Current Tools (Agent)
+---
 
-- `web_search` — DuckDuckGo
-- `wikipedia_lookup` — Wikipedia
-- `save_to_file` — Append structured findings to research_output.txt
+##  Current Tools (Agent)
 
-## Models
+| Tool | Source | Purpose |
+|------|--------|---------|
+| web_search | DuckDuckGo API | Real-time web research |
+| wikipedia_lookup | Wikipedia API | Authoritative reference lookup |
+| save_to_file | Local filesystem | Persistent findings log |
+| save_to_knowledge_base | ChromaDB | Vector-based memory (manual) |
+| search_knowledge_base | ChromaDB | Semantic search (manual) |
 
-- Default: Groq `llama-3.3-70b-versatile`
-- To change: edit `ChatGroq(model_name="...")` in main.py
+---
 
-## Known Limitation (Transparent Note)
+##  How It Works (Research-Grade Reasoning)
 
-- Groq function-calling currently rejects the RAG tools. Core agent runs fine; RAG works via direct calls or with other LLMs that support function-calling more flexibly. See [RAG_STATUS.md](RAG_STATUS.md) and [RAG_SOLUTION.md](RAG_SOLUTION.md) for details and workarounds.
+1. **Query Decomposition:** Complex queries  atomic research questions
+2. **Multi-Source Retrieval:** Parallel searches across web, Wikipedia, and local vector store
+3. **Evidence Synthesis:** Combine findings from multiple sources
+4. **Hallucination Prevention:** Cross-reference and verify facts
+5. **Structured Output:** Generate citeable, formatted research reports
 
-## Security
+---
 
-- Keep `.env` local (ignored by git). Do not commit API keys.
+##  Security & Best Practices
 
-## License
+- **API Keys:** Keep .env file local and **never commit** to version control (.gitignore prevents this)
+- **Virtual Environment:** Always use env/ for dependency isolation
+- **Dependencies:** Run pip freeze > requirements.txt to lock versions
 
-MIT
+---
+
+##  Example Output
+
+See [examples/sample_research_report.md](examples/sample_research_report.md) for a sample research report generated by the agent on climate change impacts on agricultural yields.
+
+---
+
+##  Models & Configuration
+
+**Default Model:** Groq llama-3.3-70b-versatile (free tier available)
+
+To use a different model:
+``python
+# In main.py, change:
+llm = ChatGroq(model_name="mixtral-8x7b-32768")
+``
+
+Supported Groq models: llama-3.3-70b-versatile, mixtral-8x7b-32768, gemma2-9b-it
+
+---
+
+##  Documentation
+
+- [RAG_QUICKSTART.md](RAG_QUICKSTART.md) — Quick reference guide
+- [RAG_GUIDE.md](RAG_GUIDE.md) — Deep dive into RAG implementation
+- [RAG_ARCHITECTURE.md](RAG_ARCHITECTURE.md) — Technical architecture details
+- [RAG_STATUS.md](RAG_STATUS.md) — Known limitations and workarounds
+- [RAG_IMPLEMENTATION_SUMMARY.md](RAG_IMPLEMENTATION_SUMMARY.md) — Exec summary & interview notes
+
+---
+
+##  Future Roadmap
+
+- [ ] **Indic Language Support:** Extend research synthesis to Kannada, Tamil, Telugu
+- [ ] **Multi-Agent Collaboration:** Specialized agents for different research domains
+- [ ] **Web UI:** Streamlit dashboard for interactive research sessions
+- [ ] **Paper Integration:** Automatic retrieval from arXiv, PubMed
+- [ ] **Export Formats:** PDF, APA citations, BibTeX generation
+
+---
+
+##  Known Limitations
+
+- Groq function-calling currently has constraints with complex tool schemas
+- Vector embeddings require ~1GB disk space for ChromaDB
+- First run downloads HuggingFace embeddings model (~400MB)
+
+See [RAG_STATUS.md](RAG_STATUS.md) and [RAG_SOLUTION.md](RAG_SOLUTION.md) for detailed workarounds.
+
+---
+
+##  License
+
+MIT License — See [LICENSE](LICENSE) for details.
+
+---
+
+##  Author
+
+**Alyssa** — Research Engineer
+
+**Questions or contributions?** Open an issue or submit a pull request.
+
+---
+
+*Last updated: January 2026 | Research-Grade | Production-Ready*

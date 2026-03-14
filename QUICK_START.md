@@ -54,16 +54,32 @@ git push origin main
 
 ## 📋 Project Files
 
-| File               | Purpose                               |
-| ------------------ | ------------------------------------- |
-| `main.py`          | Agent orchestration & entry point     |
-| `tools.py`         | Tool definitions (search, wiki, save) |
-| `requirements.txt` | Python dependencies (exact versions)  |
-| `README.md`        | Full documentation                    |
-| `LICENSE`          | MIT License                           |
-| `.env.example`     | Environment template                  |
-| `.gitignore`       | Git ignore rules                      |
-| `CONTRIBUTING.md`  | Contribution guidelines               |
+**Root**
+
+| File | Purpose |
+| ---- | ------- |
+| `main.py` | Entry point — agent orchestration (ReACT + LangGraph) |
+| `tools.py` | All tool definitions (search, wiki, RAG, file save) |
+| `requirements.txt` | Python dependencies (pinned versions) |
+| `README.md` | Main project documentation |
+| `QUICK_START.md` | This file — setup & command reference |
+| `CONTRIBUTING.md` | Contribution guidelines |
+| `STATUS.md` | Project status & roadmap |
+| `LICENSE` | MIT License |
+| `.env.example` | API key template (safe to commit) |
+| `.gitignore` | Git ignore rules |
+
+**Subfolders**
+
+| Path | Purpose |
+| ---- | ------- |
+| `examples/sample_research_report.md` | Sample agent output (read without installing) |
+| `docs/RAG_GUIDE.md` | In-depth RAG explanation |
+| `docs/RAG_ARCHITECTURE.md` | Technical architecture deep dive |
+| `docs/RAG_VISUAL_OVERVIEW.md` | Visual walkthrough of the RAG pipeline |
+| `docs/RAG_IMPLEMENTATION_SUMMARY.md` | Exec summary & interview talking points |
+| `docs/RAG_SOLUTION.md` | Groq limitations & direct-use workarounds |
+| `tests/test_rag.py` | RAG smoke test script |
 
 ---
 
@@ -137,5 +153,5 @@ OPENAI_API_KEY=your_openai_key
 
 ---
 
-**Last Updated:** January 12, 2026  
+**Last Updated:** March 14, 2026  
 **Status:** Production-Ready ✅

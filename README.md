@@ -116,7 +116,7 @@ results = search_knowledge_base.invoke({"content": "How does climate affect farm
 print(results)
 ``
 
-**Note:** Groq's function-calling currently requires manual RAG invocation. See [RAG_STATUS.md](RAG_STATUS.md) for details.
+**Note:** Groq's function-calling currently requires manual RAG invocation. See [docs/RAG_SOLUTION.md](docs/RAG_SOLUTION.md) for details.
 
 ---
 
@@ -129,17 +129,22 @@ agentic-rag-researcher/
  requirements.txt                  # Python dependencies
  .env.example                      # API key template
  .gitignore                        # Git ignore rules
- README.md                         # This file
- examples/
-    sample_research_report.md     # Sample output: Climate & Agriculture
- research_output.txt               # Auto-generated findings log
- research_db/                      # ChromaDB vector store (gitignored)
- docs/
-     RAG_GUIDE.md                  # In-depth RAG explanation
-     RAG_ARCHITECTURE.md           # Technical deep dive
-     RAG_QUICKSTART.md             # User guide
-     RAG_VISUAL_OVERVIEW.md        # Visual walkthrough
-     RAG_IMPLEMENTATION_SUMMARY.md # Interview talking points
+ LICENSE                           # MIT License
+ README.md                         # Main documentation
+ QUICK_START.md                    # Quick reference & setup guide
+ CONTRIBUTING.md                   # Contribution guidelines
+ STATUS.md                         # Project status & roadmap
+├── examples/
+    └── sample_research_report.md  # Sample agent output (no install needed)
+├── docs/
+    ├── RAG_GUIDE.md               # In-depth RAG explanation
+    ├── RAG_ARCHITECTURE.md        # Technical architecture deep dive
+    ├── RAG_VISUAL_OVERVIEW.md     # Visual walkthrough
+    ├── RAG_IMPLEMENTATION_SUMMARY.md  # Exec summary & interview notes
+    └── RAG_SOLUTION.md            # Groq workaround & direct usage
+├── tests/
+    └── test_rag.py                # RAG smoke tests
+└── research_db/                   # ChromaDB vector store (gitignored)
 ``
 
 ---
@@ -196,11 +201,12 @@ Supported Groq models: llama-3.3-70b-versatile, mixtral-8x7b-32768, gemma2-9b-it
 
 ##  Documentation
 
-- [RAG_QUICKSTART.md](RAG_QUICKSTART.md) — Quick reference guide
-- [RAG_GUIDE.md](RAG_GUIDE.md) — Deep dive into RAG implementation
-- [RAG_ARCHITECTURE.md](RAG_ARCHITECTURE.md) — Technical architecture details
-- [RAG_STATUS.md](RAG_STATUS.md) — Known limitations and workarounds
-- [RAG_IMPLEMENTATION_SUMMARY.md](RAG_IMPLEMENTATION_SUMMARY.md) — Exec summary & interview notes
+- [QUICK_START.md](QUICK_START.md) — Setup & quick reference guide
+- [docs/RAG_GUIDE.md](docs/RAG_GUIDE.md) — Deep dive into RAG implementation
+- [docs/RAG_ARCHITECTURE.md](docs/RAG_ARCHITECTURE.md) — Technical architecture details
+- [docs/RAG_SOLUTION.md](docs/RAG_SOLUTION.md) — Known limitations and workarounds
+- [docs/RAG_IMPLEMENTATION_SUMMARY.md](docs/RAG_IMPLEMENTATION_SUMMARY.md) — Exec summary & interview notes
+- [docs/RAG_VISUAL_OVERVIEW.md](docs/RAG_VISUAL_OVERVIEW.md) — Visual walkthrough
 
 ---
 
@@ -220,7 +226,7 @@ Supported Groq models: llama-3.3-70b-versatile, mixtral-8x7b-32768, gemma2-9b-it
 - Vector embeddings require ~1GB disk space for ChromaDB
 - First run downloads HuggingFace embeddings model (~400MB)
 
-See [RAG_STATUS.md](RAG_STATUS.md) and [RAG_SOLUTION.md](RAG_SOLUTION.md) for detailed workarounds.
+See [docs/RAG_SOLUTION.md](docs/RAG_SOLUTION.md) for detailed workarounds.
 
 ---
 
@@ -238,4 +244,4 @@ MIT License — See [LICENSE](LICENSE) for details.
 
 ---
 
-*Last updated: January 2026 | Research-Grade | Production-Ready*
+*Last updated: March 2026 | Research-Grade | Production-Ready*

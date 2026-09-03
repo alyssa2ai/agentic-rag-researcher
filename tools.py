@@ -1,161 +1,366 @@
 """
-Tool definitions for the AI Research Agent
+Tool definitions for Agentic RAG Researcher v2.0
 
-This module provides the tools used by the research agent:
-- search_tool: Web search via DuckDuckGo
-- wiki_tool: Wikipedia lookups
-- save_tool: Persistent file storage
-- save_to_knowledge_base: Save research to vector database (RAG)
-- search_knowledge_base: Semantic search through past research (RAG)
+Provides tools for web search, Wikipedia lookup, semantic memory retrieval,
+research persistence, and provenance tracking.
 
-Author: Alyssa
-License: MIT
+Uses direct API calls for reliability instead of langchain_community tools.
 """
 
-from langchain_community.tools import WikipediaQueryRun, DuckDuckGoSearchRun
-from langchain_community.utilities import WikipediaAPIWrapper
-from langchain_core.tools import tool
-from pydantic import BaseModel, Field
+import json
+import os
+import re
 from datetime import datetime
+from typing import Optional, List, Dict, Any
+from enum import Enum
+from pydantic import BaseModel, Field
+
+import requests
+from duckduckgo_search import DDGS
+
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 
 
-# --- Tool Input Schemas ---
+# ---------- Enums ----------
+
+class ToolResultType(Enum):
+    """Result type indicators."""
+    TEXT = "text"
+    RESEARCH = "research"
+    VERIFIED = "verified"
+
+
+class MemorySearchType(Enum):
+    """Semantic memory search types."""
+    FACTUAL = "factual"
+    CONCEPTUAL = "conceptual"
+    SUBJECTIVE = "subjective"
+
+
+# ---------- Input Schemas ----------
+
 class SearchInput(BaseModel):
-    """Input schema for web search tool."""
+    """Input schema for web search."""
     query: str = Field(description="The search query to look up on the web.")
 
 
 class WikiInput(BaseModel):
-    """Input schema for Wikipedia lookup tool."""
+    """Input schema for Wikipedia lookup."""
     query: str = Field(description="The topic to look up on Wikipedia.")
-
-
-class SaveInput(BaseModel):
-    """Input schema for file saving tool."""
-    data: str = Field(description="The structured research data to save to a text file.")
 
 
 class KnowledgeBaseInput(BaseModel):
     """Input schema for knowledge base operations."""
     content: str = Field(description="The content to save or search for in the knowledge base.")
+    search_type: MemorySearchType = MemorySearchType.FACTUAL
 
 
-# --- Tool Functions and Definitions ---
-
-@tool("save_to_file", args_schema=SaveInput)
-def save_to_txt(data: str) -> str:
-    """
-    Saves research data to a text file with timestamp.
-    
-    Use this tool to persist important research findings for later reference.
-    
-    Args:
-        data: The research data to save
-        
-    Returns:
-        Success message with filename
-    """
-    filename = "research_output.txt"
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    formatted_text = f"--- Research Output ---\nTimestamp: {timestamp}\n\n{data}\n\n"
-
-    with open(filename, "a", encoding="utf-8") as f:
-        f.write(formatted_text)
-    
-    return f"Data successfully saved to {filename}"
+# ---------- Tool Functions ----------
 
 
-save_tool = save_to_txt
-
-# Initialize web search
-search = DuckDuckGoSearchRun()
-
-@tool("web_search", args_schema=SearchInput)
+# --- Web Search ---
 def web_search(query: str) -> str:
     """
     Search the web for current information and news.
-    
-    Use this tool for up-to-date information, recent events, and current data
-    on any topic.
-    
+
+    Uses DuckDuckGo for search results.
+
     Args:
         query: The search query
-        
+
     Returns:
         Search results from the web
     """
-    return search.run(query)
+    try:
+        with DDGS() as ddgs:
+            results = list(ddgs.text(query, max_results=5))
+            if results:
+                formatted_results = []
+                for i, r in enumerate(results, 1):
+                    title = r.get('title', 'No title')
+                    body = r.get('body', 'No description')
+                    href = r.get('href', '')
+                    formatted_results.append(f"{i}. {title}\n   {body}\n   Source: {href}\n")
+                return "\n".join(formatted_results)
+            return "No results found."
+    except Exception as e:
+        return f"[Web Search Error] {str(e)}"
 
 
-search_tool = web_search
-
-# Initialize Wikipedia lookup
-api_wrapper = WikipediaAPIWrapper(top_k_results=1, doc_content_chars_max=100)
-
-@tool("wikipedia_lookup", args_schema=WikiInput)
+# --- Wikipedia Lookup ---
 def wiki_lookup(query: str) -> str:
     """
     Look up comprehensive information on Wikipedia.
-    
-    Use this tool for well-researched topic overviews, historical information,
-    and encyclopedic knowledge.
-    
+
+    Uses Wikipedia API for encyclopedic knowledge.
+
     Args:
         query: The topic to look up
-        
+
     Returns:
         Wikipedia summary and relevant information
     """
-    return api_wrapper.run(query)
+    try:
+        # Use Wikipedia API directly
+        import wikipedia
+
+        # Search for the page
+        search_results = wikipedia.search(query)
+        if not search_results:
+            return f"No Wikipedia article found for: {query}"
+
+        # Get the page summary
+        page_title = search_results[0]
+        page = wikipedia.page(page_title)
+        summary = wikipedia.summary(page_title, sentences=5)
+
+        return f"""Wikipedia: {page_title}
+
+{summary}
+
+URL: {page.url}
+"""
+    except wikipedia.exceptions.DisambiguationError as e:
+        return f"Disambiguation needed. Options: {', '.join(e.options[:5])}"
+    except wikipedia.exceptions.PageError:
+        return f"No Wikipedia page found for: {query}"
+    except Exception as e:
+        return f"[Wikipedia Lookup Error] {str(e)}"
 
 
-wiki_tool = wiki_lookup
+# --- Semantic Memory / RAG ---
 
-
-# --- Vector Database Setup for RAG ---
-# Initialize embedding model (converts text to 384-dimensional vectors)
-# Using lazy initialization to avoid downloading on module import
-embeddings = None
-vector_db = None
 
 def _initialize_rag():
     """Initialize RAG system on first use (lazy loading)."""
-    global embeddings, vector_db
-    if embeddings is None:
-        print("[RAG] Initializing embeddings... (first time only, please wait)")
-        embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
-        vector_db = Chroma(persist_directory="./research_db", embedding_function=embeddings)
+    global _embeddings, _vector_db
+
+    if _embeddings is None:
+        print("[RAG] Initializing embeddings...")
+        _embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+        _vector_db = Chroma(
+            persist_directory="./research_db",
+            embedding_function=_embeddings,
+        )
         print("[RAG] Embeddings ready!")
 
 
-@tool
+_embeddings = None
+_vector_db = None
+
+
+def memory_search(content: str, search_type: str = "factual") -> str:
+    """
+    Search the local semantic knowledge base for previously researched information.
+
+    Uses semantic similarity to find related past research. This performs better
+    than keyword search because it understands meaning.
+
+    Args:
+        content: The search query
+        search_type: Type of search (factual, conceptual, subjective)
+
+    Returns:
+        Semantically similar documents from the knowledge base
+    """
+    _initialize_rag()
+    if _vector_db is None:
+        return "Knowledge base not initialized. No information available yet."
+
+    try:
+        docs = _vector_db.similarity_search(content, k=5)
+        results = "\n\n".join([doc.page_content for doc in docs])
+        return results if results else "No relevant information found in local memory."
+    except Exception as e:
+        return f"[Memory Search Error] {str(e)}"
+
+
 def save_to_knowledge_base(content: str) -> str:
     """
-    Saves important research findings to the long-term vector knowledge base.
-    
+    Save important research findings to the long-term vector knowledge base.
+
     Use this tool to store research discoveries in a semantic database that can
     be searched later using natural language queries. The content is converted
     to vectors for similarity-based retrieval.
+
+    Args:
+        content: The research content to save
+
+    Returns:
+        Success message
     """
     _initialize_rag()
-    vector_db.add_texts([content])
-    return "Successfully saved to knowledge base. This information can now be retrieved through semantic search."
+    try:
+        _vector_db.add_texts([content])
+        return "Successfully saved to knowledge base."
+    except Exception as e:
+        return f"[Knowledge Base Save Error] {str(e)}"
 
 
-@tool
-def search_knowledge_base(content: str) -> str:
+def search_knowledge_base_tool(content: str) -> str:
     """
-    Searches the local knowledge base for previously researched information.
-    
+    Search the local knowledge base for previously researched information.
+
     Use this tool to find relevant past research using semantic similarity.
     This performs better than keyword search because it understands meaning.
     For example, searching "plant diseases" will find info about "leaf infections".
+
+    Args:
+        content: The search query
+
+    Returns:
+        Results from the knowledge base
     """
-    _initialize_rag()
-    if vector_db is None:
-        return "Knowledge base not initialized. No information available yet."
-    docs = vector_db.similarity_search(content, k=3)
-    results = "\n\n".join([doc.page_content for doc in docs])
-    return results if results else "No relevant information found in local memory."
+    return memory_search(content)
+
+
+# --- File / Report Output ---
+
+
+def save_research_report(query: str, evidence_summary: str,
+                      sources: List[str] = None) -> str:
+    """
+    Save a structured research report to a timestamped file.
+
+    Args:
+        query: The original user query
+        evidence_summary: Summary of collected evidence
+        sources: List of source identifiers
+
+    Returns:
+        Success message with filename
+    """
+    filename = f"research_output_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    sources_section = ""
+    if sources:
+        sources_section = f"\n\n## Sources\n" + "\n".join(
+            f"- {s}" for s in sources if s
+        )
+
+    report = f"""# Research Report
+
+**Generated:** {timestamp}
+
+## Query
+{query}
+
+## Evidence Summary
+{evidence_summary}
+{sources_section}
+"""
+
+    try:
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(report)
+        return f"Research report saved to {filename}"
+    except Exception as e:
+        return f"[Report Save Error] {str(e)}"
+
+
+# --- Tool registry for agent integration ---
+
+
+# Agent-facing tool definitions
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "Search the web for current information and news using DuckDuckGo",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The search query to look up on the web"
+                    }
+                },
+                "required": ["query"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "wikipedia_lookup",
+            "description": "Look up comprehensive information on Wikipedia",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The topic to look up on Wikipedia"
+                    }
+                },
+                "required": ["query"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "memory_search",
+            "description": "Search the local semantic knowledge base for previously researched information using semantic similarity",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "description": "The content to search for in the knowledge base"
+                    },
+                    "search_type": {
+                        "type": "string",
+                        "enum": ["factual", "conceptual", "subjective"],
+                        "description": "Type of search to perform"
+                    }
+                },
+                "required": ["content"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_to_knowledge_base",
+            "description": "Save important research findings to the vector knowledge base",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "description": "The content to save to the knowledge base"
+                    }
+                },
+                "required": ["content"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_research_report",
+            "description": "Save a structured research report to a timestamped file",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The original user query"
+                    },
+                    "evidence_summary": {
+                        "type": "string",
+                        "description": "Summary of collected evidence"
+                    },
+                    "sources": {
+                        "type": "array",
+                        "description": "List of source identifiers",
+                        "default": []
+                    }
+                },
+                "required": ["query", "evidence_summary"]
+            }
+        }
+    }
+]

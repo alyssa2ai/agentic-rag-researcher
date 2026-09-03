@@ -1,8 +1,7 @@
 """
-AI Research Agent - Main Entry Point
+Agentic RAG Researcher v2.0 - Main Entry Point
 
-A sophisticated research assistant that uses LangChain and Groq's language models
-to conduct intelligent research through web search and Wikipedia lookups.
+A cognitive research agent with memory integration, verification, and provenance tracking.
 
 Author: Alyssa
 License: MIT
@@ -16,77 +15,98 @@ if sys.platform == "win32":
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 from dotenv import load_dotenv
-from langchain_core.prompts import ChatPromptTemplate
-from langgraph.prebuilt import create_react_agent
-from langchain_core.messages import HumanMessage
-from tools import search_tool, wiki_tool, save_tool, save_to_knowledge_base, search_knowledge_base
-from langchain_groq import ChatGroq
 import warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 # Load environment variables from .env file
 load_dotenv()
 
-# Initialize the language model
-# Using Groq's free API with llama-3.3-70b-versatile model
-llm = ChatGroq(model_name="llama-3.3-70b-versatile")
+from research_agent import get_research_agent
+from config import config
+from state import ResearchState
 
-# Define the system prompt and agent behavior
-prompt = ChatPromptTemplate.from_messages(
-    [
-        (
-            "system",
-            """You are an expert research assistant with access to powerful search and information retrieval tools.
-
-Your responsibilities:
-1. Understand complex research queries
-2. Use appropriate tools (web search, Wikipedia) to find relevant information
-3. Synthesize findings into clear, well-structured responses
-4. Save important findings to persistent storage when requested
-5. Check your knowledge base FIRST before searching the web for previously researched topics
-6. Build a permanent knowledge base by saving key discoveries
-
-You have LONG-TERM MEMORY through a vector knowledge base:
-- Before searching the web, check if you've already researched this topic
-- Save important discoveries so you can reference them in future conversations
-- Use semantic search to find related information even when keywords differ
-
-Always be thorough, accurate, and provide sources when available.
-Format your responses in a clear, readable manner suitable for research papers.""",
-        ),
-        ("placeholder", "{messages}"), 
-    ]
-)
-
-# Initialize tools for the agent
-# Note: Only including the 3 proven tools. RAG tools need additional setup.
-tools = [search_tool, wiki_tool, save_tool]
-
-# Create the ReACT agent with tool-calling capabilities
-agent_executor = create_react_agent(
-    model=llm,
-    tools=tools,
-    prompt=prompt
-)
 
 def main():
     """Main function to run the research agent."""
+    print("🔬 Agentic RAG Researcher v2.0")
+    print("=" * 50)
+
+    # Show configuration
+    print(f"Model: {config.model.provider}/{config.model.model_name}")
+    print(f"Max Iterations: {config.research.max_iterations}")
+    print(f"Confidence Threshold: {config.research.confidence_threshold}")
+    print(f"Tracing: {'Enabled' if config.observability.tracing_enabled else 'Disabled'}")
+    print()
+
     # Get research query from user
-    query = input("What can I help you research? ")
-    
-    if not query.strip():
+    query = input("What can I help you research? ").strip()
+
+    if not query:
         print("Error: Please provide a research query.")
         return
-    
-    # Execute the agent with the query
-    raw_response = agent_executor.invoke({"messages": [("user", query)]})
-    
-    # Format and display the response
-    print("\n--- FINAL RESPONSE ---")
-    if "messages" in raw_response:
-        for msg in raw_response["messages"]:
-            if hasattr(msg, 'content'):
-                print(msg.content)
+
+    # Initialize agent
+    print("\nInitializing research agent...")
+    agent = get_research_agent()
+
+    print(f"\nStarting research: {query}")
+    print("-" * 50)
+
+    # Run research
+    result = agent.run(query)
+
+    # Display results
+    print("\n" + "=" * 50)
+    print("FINAL RESULT")
+    print("=" * 50)
+
+    if result["success"]:
+        print(f"\n{result['answer']}")
+
+        print("\n" + "-" * 50)
+        print("RESEARCH METADATA")
+        print("-" * 50)
+        print(f"Research ID: {result['research_id']}")
+        print(f"Confidence: {result['confidence']:.2f}")
+        print(f"Iterations: {result['iterations']}")
+        print(f"Total Time: {result['metrics']['total_time_ms']:.0f}ms")
+        print(f"Evidence Items: {result['evidence']['count']}")
+        print(f"Verified Evidence: {result['evidence']['verified_count']}")
+        print(f"Sources: {result['sources']['count']}")
+        print(f"Memory Hits: {result['metrics']['memory_hits']}")
+        print(f"Tool Calls: {result['metrics']['tool_calls']}")
+
+        if result['citations']:
+            print("\nCITATIONS:")
+            for citation in result['citations']:
+                print(f"  - {citation}")
+
+        if result['limitations']:
+            print("\nLIMITATIONS:")
+            for limitation in result['limitations']:
+                print(f"  - {limitation}")
+
+        if result['trace_location']:
+            print(f"\nTrace exported to: {result['trace_location']}")
+
+    else:
+        print(f"\nResearch failed: {result['error']}")
+        print(f"Error type: {result['error_type']}")
+        print(f"Iterations completed: {result['iterations_completed']}")
+
+
+def run_batch(queries: list[str]) -> list[dict]:
+    """Run multiple queries in batch mode."""
+    agent = get_research_agent()
+    results = []
+
+    for i, query in enumerate(queries):
+        print(f"\n[{i+1}/{len(queries)}] {query}")
+        result = agent.run(query)
+        results.append(result)
+
+    return results
+
 
 if __name__ == "__main__":
     main()

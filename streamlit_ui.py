@@ -322,7 +322,7 @@ def display_results(result):
         metadata = {
             "Research ID": result.get('research_id', 'N/A'),
             "Query": result.get('query', 'N/A'),
-            "Status": "Success" if result.get('success') else "Failed",
+            "Status": result.get('status', 'unknown').upper(),
             "Confidence": result.get('confidence', 0),
             "Iterations": result.get('iterations', 0),
             "Total Time (ms)": result.get('metrics', {}).get('total_time_ms', 0),

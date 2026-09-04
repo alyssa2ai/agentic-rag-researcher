@@ -16,7 +16,10 @@ from enum import Enum
 from pydantic import BaseModel, Field
 
 import requests
-from duckduckgo_search import DDGS
+try:
+    from ddgs import DDGS
+except ImportError:
+    from duckduckgo_search import DDGS
 
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
@@ -60,71 +63,131 @@ class KnowledgeBaseInput(BaseModel):
 
 
 # --- Web Search ---
-def web_search(query: str) -> str:
+def web_search(query: str, timeout_seconds: int = 15) -> str:
     """
-    Search the web for current information and news.
+    Search the web for current information and news with timeout.
 
     Uses DuckDuckGo for search results.
 
     Args:
         query: The search query
+        timeout_seconds: Maximum time to wait for results (default 15s)
 
     Returns:
-        Search results from the web
+        Search results from the web, or error message on timeout/failure
     """
+    import concurrent.futures
+
+    def _do_search():
+        try:
+            with DDGS() as ddgs:
+                results = list(ddgs.text(query, max_results=5, region='wt-wt', safesearch='moderate', timelimit='y'))
+                if results:
+                    formatted_results = []
+                    for i, r in enumerate(results, 1):
+                        title = r.get('title', 'No title')
+                        body = r.get('body', 'No description')
+                        href = r.get('href', '')
+                        formatted_results.append(f"{i}. {title}\n   {body}\n   Source: {href}\n")
+                    return "\n".join(formatted_results)
+                return "No results found."
+        except Exception as e:
+            return f"[Web Search Error] {str(e)}"
+
     try:
-        with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=5))
-            if results:
-                formatted_results = []
-                for i, r in enumerate(results, 1):
-                    title = r.get('title', 'No title')
-                    body = r.get('body', 'No description')
-                    href = r.get('href', '')
-                    formatted_results.append(f"{i}. {title}\n   {body}\n   Source: {href}\n")
-                return "\n".join(formatted_results)
-            return "No results found."
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(_do_search)
+            return future.result(timeout=timeout_seconds)
+    except concurrent.futures.TimeoutError:
+        return f"[Web Search Timeout] Search exceeded {timeout_seconds} seconds"
     except Exception as e:
         return f"[Web Search Error] {str(e)}"
 
 
 # --- Wikipedia Lookup ---
-def wiki_lookup(query: str) -> str:
+def wiki_lookup(query: str, timeout_seconds: int = 15) -> str:
     """
-    Look up comprehensive information on Wikipedia.
+    Look up comprehensive information on Wikipedia with timeout.
 
-    Uses Wikipedia API for encyclopedic knowledge.
+    Uses the Wikipedia REST API directly for reliability.
 
     Args:
         query: The topic to look up
+        timeout_seconds: Maximum time to wait for results (default 15s)
 
     Returns:
-        Wikipedia summary and relevant information
+        Wikipedia summary and relevant information, or error message on timeout/failure
     """
-    try:
-        # Use Wikipedia API directly
-        import wikipedia
+    import concurrent.futures
 
-        # Search for the page
-        search_results = wikipedia.search(query)
-        if not search_results:
-            return f"No Wikipedia article found for: {query}"
+    def _do_lookup():
+        try:
+            headers = {
+                'User-Agent': 'AgenticRAGResearcher/2.0 (educational; contact@example.com)'
+            }
+            # Step 1: Search for matching titles
+            search_url = "https://en.wikipedia.org/w/api.php"
+            search_params = {
+                "action": "query",
+                "list": "search",
+                "srsearch": query,
+                "format": "json",
+                "srlimit": 1,
+            }
+            search_resp = requests.get(search_url, params=search_params, headers=headers, timeout=timeout_seconds)
+            if search_resp.status_code != 200:
+                return f"[Wikipedia Search HTTP {search_resp.status_code}]"
+            search_data = search_resp.json()
+            search_results = search_data.get("query", {}).get("search", [])
+            if not search_results:
+                return f"No Wikipedia article found for: {query}"
 
-        # Get the page summary
-        page_title = search_results[0]
-        page = wikipedia.page(page_title)
-        summary = wikipedia.summary(page_title, sentences=5)
+            page_title = search_results[0].get("title", "").replace(" ", "_")
+            if not page_title:
+                return f"No Wikipedia article found for: {query}"
 
-        return f"""Wikipedia: {page_title}
+            # Step 2: Get extract
+            extract_url = "https://en.wikipedia.org/w/api.php"
+            extract_params = {
+                "action": "query",
+                "prop": "extracts",
+                "exintro": True,
+                "explaintext": True,
+                "titles": page_title,
+                "format": "json",
+            }
+            extract_resp = requests.get(extract_url, params=extract_params, headers=headers, timeout=timeout_seconds)
+            if extract_resp.status_code != 200:
+                return f"[Wikipedia Extract HTTP {extract_resp.status_code}]"
+            extract_data = extract_resp.json()
+            pages = extract_data.get("query", {}).get("pages", {})
+            page = next(iter(pages.values())) if pages else {}
+            extract = page.get("extract", "")
 
-{summary}
+            if not extract:
+                return f"No Wikipedia extract for: {query}"
 
-URL: {page.url}
+            # Truncate to ~5 sentences
+            sentences = extract.split(". ")
+            truncated = ". ".join(sentences[:5])
+            if len(sentences) > 5:
+                truncated += "."
+
+            return f"""Wikipedia: {page_title.replace('_', ' ')}
+
+{truncated}
+
+URL: https://en.wikipedia.org/wiki/{page_title}
 """
-    except wikipedia.exceptions.DisambiguationError as e:
-        return f"Disambiguation needed. Options: {', '.join(e.options[:5])}"
-    except wikipedia.exceptions.PageError:
-        return f"No Wikipedia page found for: {query}"
+        except Exception as e:
+            return f"[Wikipedia Lookup Error] {str(e)}"
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(_do_lookup)
+            return future.result(timeout=timeout_seconds)
+    except concurrent.futures.TimeoutError:
+        return f"[Wikipedia Lookup Timeout] Search exceeded {timeout_seconds} seconds"
     except Exception as e:
         return f"[Wikipedia Lookup Error] {str(e)}"
 

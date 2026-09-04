@@ -1,382 +1,290 @@
 # Agentic RAG Researcher v2.0
 
-**A cognitive research agent with memory, planning, verification, and provenance tracking**
+A stateful, evidence-aware research agent that plans a query, retrieves from semantic memory and the open web, verifies what it has found, and produces a grounded, cited answer with a complete execution trace.
 
-## Overview
+## What this project is
 
-Agentic RAG Researcher v2.0 is a sophisticated research assistant that goes beyond traditional RAG (Retrieval-Augmented Generation) by implementing a full cognitive architecture. The system integrates LangChain, LangGraph, and persistent vector memory to create a research tool that can:
+A research assistant built around a cognitive loop:
 
-- **Plan**: Decompose complex queries into sub-questions
-- **Search**: Retrieve information from memory and external sources
-- **Verify**: Validate evidence quality and detect contradictions
-- **Synthesize**: Generate grounded answers with confidence scoring
-- **Remember**: Persist findings in semantic vector memory
-- **Trace**: Record all research steps for debugging and analysis
+```
+Planning
+  → Memory-aware retrieval
+    → Evidence collection
+      → Verification
+        → Bounded re-research (if needed)
+          → Synthesis with citations and provenance
+            → Trace export
+```
 
-## Key Improvements Over v1.0
+The agent is not a single LLM call. It is a small research workflow that breaks a query into sub-questions, decides what to retrieve, gates retrieval on memory relevance, and refuses to silently fabricate when evidence is missing.
 
-### Version 1.0 Limitations
+## Why v2.0 exists
 
-- ❌ RAG tools disconnected from agent workflow
-- ❌ No query planning or decomposition
-- ❌ No evidence verification or quality control
-- ❌ No persistent memory integration
-- ❌ No provenance tracking
-- ❌ No iteration control or bounded execution
-- ❌ No observability or debugging hooks
-- ❌ No confidence scoring or uncertainty handling
+Version 1.0 of this project had the infrastructure for a RAG system (vector store, embeddings, semantic search, web tools, Wikipedia tool) but the live agent did not actually invoke those tools inside its workflow. The LLM fell back to web search and Wikipedia only, while vector memory sat disconnected and was used manually.
 
-### Version 2.0 Capabilities
+v2.0 is the architectural fix:
 
-- ✅ **Integrated RAG**: Vector memory automatically checked before external search
-- ✅ **Cognitive Architecture**: Planning → Execution → Verification → Synthesis loop
-- ✅ **Memory Awareness**: Semantic search and storage with quality metadata
-- ✅ **Evidence Verification**: Source credibility assessment and contradiction detection
-- ✅ **Bounded Recursion**: Maximum iterations prevent infinite loops
-- ✅ **Provenance Tracking**: Complete source and content tracking
-- ✅ **Observability**: Structured tracing for debugging and analysis
-- ✅ **Confidence Scoring**: Heuristic-based confidence based on observable evidence
-- ✅ **Structured Output**: Consistent, verifiable responses
-- ✅ **Evaluation Framework**: Benchmarking capabilities
+- The agent now checks semantic memory before external retrieval, with a relevance threshold.
+- Retrieved memory and external search feed a shared evidence model.
+- Evidence is verified and either accepted as sufficient or the loop re-runs bounded iterations.
+- Every step is recorded in a structured trace.
+- The result reports a truthful status (`success` / `degraded` / `partial` / `insufficient_evidence`) rather than always `success=True`.
 
 ## Architecture
 
 ```
-User Query → Planner → Executor → Verifier → (Re-plan or Synthesize) → Answer
-                          ↑         ↑          ↑
-                          └── Memory Search ─────┘
+                       User Query
+                           │
+                           ▼
+                   ┌───────────────┐
+                   │   Planner     │  decomposes query, generates sub-questions
+                   └───────┬───────┘
+                           ▼
+                   ┌───────────────┐
+                   │   Executor    │  memory search (with threshold)
+                   │               │  + web search (ddgs, 15s timeout)
+                   │               │  + Wikipedia REST (15s timeout)
+                   │               │  → evidence collection
+                   └───────┬───────┘
+                           ▼
+                   ┌───────────────┐
+                   │   Verifier    │  quality, contradiction, gap detection
+                   │               │  → recommendation: synthesize | research_more
+                   └───────┬───────┘
+                           │
+              ┌────────────┴─────────────┐
+              ▼                          ▼
+       recommendation=           recommendation=
+       synthesize                research_more (bounded by max_iterations)
+              │                          │
+              ▼                          └────────► back to Executor
+       ┌───────────────┐
+       │  Synthesizer  │  grounded answer + citations + provenance
+       └───────┬───────┘
+               ▼
+        Final Result + JSON trace
 ```
 
-### Core Components
+## Core capabilities
 
-1. **Planner**
-   - Query complexity assessment (simple/moderate/complex)
-   - Query decomposition into sub-questions
-   - Dependency management between sub-questions
-   - Research strategy creation
+| Capability | What it does |
+|---|---|
+| Planning | Splits a multi-part query into focused sub-questions. Heuristic decomposition is reliable; LLM decomposition is also wired but rate-limited on free-tier Groq. |
+| Semantic memory | ChromaDB + `all-MiniLM-L6-v2`. Accepts hits above a similarity threshold, rejects the rest, and records rejections in the trace. |
+| External retrieval | Web (DuckDuckGo via the `ddgs` package) and Wikipedia (direct REST API), both wrapped in 15s timeouts. |
+| Evidence model | Each piece of evidence carries source, content, relevance, confidence, and a sub-question link. |
+| Verification | Heuristic contradiction detection, gap identification, and confidence scoring. |
+| Bounded iteration | `max_iterations` is enforced; the agent cannot loop forever. |
+| Provenance | Every evidence item is tied to a `Source` with type, URL, title, and timestamp. |
+| Observability | Every step is a `TraceEvent`. Traces are exported to `research_traces/` as JSON. |
+| Truthful reporting | `success` is only `True` when evidence was actually collected. |
 
-2. **Executor**
-   - Semantic memory search and evaluation
-   - External tool execution (web search, Wikipedia)
-   - Evidence collection and processing
-   - Result persistence to vector memory
+## Module overview
 
-3. **Verifier**
-   - Evidence quality assessment
-   - Contradiction detection
-   - Gap identification
-   - Confidence calculation
-   - Research recommendation
+| File | Purpose |
+|---|---|
+| `state.py` | Typed dataclasses: `ResearchState`, `Evidence`, `Source`, `SubQuestion`, `ResearchPlan`, `VerificationResult`, `TraceEvent`. |
+| `config.py` | Declarative `Config` loaded from environment. All tunables live here. |
+| `planner.py` | Decomposes a query into sub-questions; uses heuristic splitting (LLM path is also present). |
+| `executor.py` | Runs memory search and external retrieval, collects evidence, saves findings to memory. |
+| `verifier.py` | Scores evidence, detects contradictions, identifies gaps, returns a `VerificationResult` with a `synthesize` / `research_more` recommendation. |
+| `synthesis.py` | Builds a final answer from verified evidence with citations and limitations. |
+| `memory.py` | ChromaDB + HuggingFace path with a TF-IDF fallback for environments without sentence-transformers. |
+| `tools.py` | Web search, Wikipedia lookup, knowledge-base save/load, research report save. |
+| `provenance.py` | Source authority assessment, content hashing, citation formatting. |
+| `tracing.py` | Trace export and event summary. |
+| `research_agent.py` | The orchestrator that wires planner → executor → verifier → synthesizer. |
+| `main.py` | CLI entry point. |
+| `streamlit_ui.py` | Web UI. |
+| `evaluation.py` | Benchmark scaffolding (`BenchmarkSuite`, comparison runner). Not a published benchmark. |
 
-4. **Synthesizer**
-   - Answer generation from verified evidence
-   - Citation formatting
-   - Provenance reporting
-   - Confidence and limitation reporting
+## Example workflow
 
-5. **Memory System**
-   - Persistent vector storage using ChromaDB
-   - Semantic similarity search
-   - Quality metadata (source type, timestamps)
-   - Integration with research workflow
+**Query:**
+> What are the major causes of coral reef decline and what conservation approaches have evidence of effectiveness?
 
-6. **Tracing**
-   - Event recording for all research steps
-   - Debug and analysis support
-   - Export capabilities for audit trails
+**What the agent does:**
 
-## End-to-End Workflow
+1. **Plan** — splits the query into causes and conservation.
+2. **For each sub-question** —
+   - Search semantic memory (with a similarity threshold).
+   - If memory is insufficient, call web search and Wikipedia.
+   - Save useful findings back to memory.
+3. **Verify** — assess evidence count, source diversity, contradictions, and confidence.
+4. **Loop or synthesize** — bounded by `max_iterations`.
+5. **Export trace** — JSON file under `research_traces/`.
 
-1. **Input**: User provides a research query
-2. **Planning**: Planner assesses complexity and creates sub-question plan
-3. **Memory Check**: Memory is searched for existing relevant information
-4. **Execution**: External searches conducted if needed, evidence collected
-5. **Verification**: Evidence quality is verified, gaps identified
-6. **Iteration**: Re-planning if needed, bounded by maximum iterations
-7. **Synthesis**: Final answer generated with confidence and citations
-8. **Output**: Structured response with provenance and limitations
+**Example result shape:**
 
-## Configuration
-
-The system uses a declarative configuration approach via `config.py`. Key settings include:
-
-```python
-# Core settings
-config.model.model_name = "llama-3.3-70b-versatile"
-config.research.max_iterations = 3
-config.research.confidence_threshold = 0.7
-
-# Memory settings
-config.memory.persist_directory = "./research_db"
-config.memory.embedding_model = "all-MiniLM-L6-v2"
-config.memory.retrieval_k = 5
-
-# Observability
-config.observability.tracing_enabled = True
-config.observability.trace_export_path = "./research_traces"
+```json
+{
+  "status": "degraded",
+  "success": true,
+  "evidence": { "count": 10, "verified_count": 6 },
+  "sources": { "count": 10, "by_type": { "wikipedia": 6, "web": 4 } },
+  "iterations": 1,
+  "metrics": {
+    "tool_calls": 7,
+    "memory_hits": 6,
+    "verification_status": "verified",
+    "total_time_ms": 28000
+  }
+}
 ```
 
-## Usage
+`status` is one of:
 
-### Command Line Interface
+- `success` — sufficient verified evidence.
+- `degraded` — process completed but confidence/quality is lower than ideal.
+- `partial` — some evidence collected but verification flagged issues.
+- `insufficient_evidence` — no usable evidence; `success` is `False`.
 
-```bash
-# Run the research agent
-python main.py
+A second example you can run:
 
-# Use batch mode (example)
-python -c "
-from main import run_batch
-from evaluation import get_evaluation_framework
+> What are the key differences between machine learning and deep learning?
 
-agent = get_research_agent()
-evaluation = get_evaluation_framework(agent)
+## Evidence and provenance
 
-queries = [
-    'What are the impacts of climate change on agriculture?',
-    'How do vaccines work?',
-    'What are the main renewable energy sources?'
-]
+Every evidence item carries:
 
-for query in queries:
-    result = agent.run(query)
-    print(f'Query: {query}')
-    print(f'Answer: {result[\"answer\"]}')
-    print(f'Confidence: {result[\"confidence\"]:.2f}')
-    print('-' * 50)
-"
-```
+- A `Source` (web / wikipedia / memory) with URL, title, retrieved-at timestamp.
+- A relevance score (memory hit similarity, or 0.8–0.85 for external search).
+- A confidence score (used by the verifier and synthesizer).
+- A sub-question link, so you can trace an answer back to where it came from.
 
-### Streamlit Web Interface
+The synthesizer formats citations from these sources. The CLI prints a `LIMITATIONS` section whenever the verifier flags gaps.
 
-```bash
-# Install streamlit if not present
-pip install streamlit
+## Reliability
 
-# Run the UI
-streamlit run streamlit_ui.py
-```
+The agent is built to fail honestly, not to appear successful when it is not.
 
-### Evaluation Framework
+- **Relevance gating** — memory hits below `config.memory.similarity_threshold` are rejected and recorded as `memory_rejected` events.
+- **Bounded research** — the executor loops at most `config.research.max_iterations` times.
+- **Timeouts** — both web search and Wikipedia are wrapped in `ThreadPoolExecutor` timeouts (default 15s). The CLI never hangs.
+- **Graceful degradation** — if the embedding model is not available, `memory.py` falls back to a TF-IDF implementation. If external search returns errors, the agent still uses whatever it has.
+- **Truthful status** — `success` reflects evidence quality, not whether the process completed.
 
-```python
-from evaluation import BenchmarkSuite, get_evaluation_framework
-from research_agent import get_research_agent
+## Observability
 
-agent = get_research_agent()
-evaluator = get_evaluation_framework(agent)
+Every run produces a trace:
 
-# Create a benchmark suite
-suite = BenchmarkSuite(
-    name="Basic Research Tests",
-    description="Tests of fundamental research capabilities"
-)
+- One `research_started` event.
+- `planning_completed`.
+- For each sub-question: `subquestion_started`, `memory_search`, `web_search`, `wikipedia_search`, `subquestion_completed`.
+- For each rejected memory: `memory_rejected`.
+- `verification_completed`.
+- `synthesis_completed`.
+- `research_completed`.
 
-suite.add_question(
-    "What is machine learning?",
-    expected=["machine learning", "algorithm"],
-    criteria=["accuracy", "completeness"]
-)
-
-# Run evaluation
-comparison = evaluator.run_comparative_benchmark(suite)
-
-# Export results
-evaluator.export_results(
-    comparison["v2_results"],
-    "./evaluation_results.json"
-)
-```
-
-## System Components
-
-### State Management
-
-The system uses comprehensive typed data structures:
-
-- **ResearchState**: Main workflow state
-- **Evidence**: Research findings with provenance
-- **Source**: Information origins (web, Wikipedia, memory)
-- **VerificationResult**: Evidence quality assessment
-- **TraceEvent**: Debugging and observability data
-
-### Memory Architecture
-
-```python
-# Semantic memory with ChromaDB + HuggingFace embeddings
-memory = get_memory()
-memory.search(query, k=5, threshold=0.6)
-memory.save(content, source, tags=["subquestion"])
-```
-
-Key features:
-- **Lazy initialization**: Embeddings load only when needed (~90MB model)
-- **Quality metadata**: Source type, timestamps, relevance scores
-- **Persistence**: Survives across sessions in `./research_db/`
-- **Semantic search**: Meaning-based retrieval, not keyword matching
-
-### Evidence Model
-
-Each evidence item includes:
-- Content (text data)
-- Source (where it came from)
-- Confidence score (0-1, heuristic-based)
-- Relevance score (0-1, semantic match)
-- Provenance (verification record)
-- Sub-question association
-
-### Provenance Tracking
-
-Complete source tracking with:
-- Source authority assessment (high/medium/low/unknown)
-- Content hash for integrity verification
-- Recency assessment
-- Citation generation
-- Export capabilities
-
-## Performance Characteristics
-
-### Speed Benchmarks
-
-| Operation | Time | Notes |
-|-----------|------|-------|
-| Agent startup | 100ms | Module import |
-| First RAG init | ~2min | Model download (one-time) |
-| Vector search | <100ms | Local similarity computation |
-| Web search | 3-5 sec | API calls |
-| Wikipedia lookup | 1-2 sec | Local API |
-
-### Scalability
-
-- **Memory**: 1KB per document (highly compressed)
-- **Search**: ~O(1) with ChromaDB indexing
-- **Storage**: 1,000+ documents in <10MB
-- **Query Decomposition**: Handles queries with multiple sub-questions
-
-## Testing
-
-Comprehensive test suite in `tests/test_v2.py`:
-
-- **Unit Tests**: Individual components (memory, verification, planning)
-- **Integration Tests**: End-to-end workflows
-- **Mock Tests**: External API calls without network dependency
-- **Performance Tests**: Benchmark capabilities
-- **Compatibility Tests**: Ensure backward compatibility with v1.0 patterns
-
-Run tests:
-
-```bash
-python -m pytest tests/test_v2.py -v
-```
-
-## Example Output
-
-### Research Session
-
-```
-Query: What are the impacts of climate change on agriculture and what adaptation strategies work best?
-
-Plan:
-1. Climate trends in agriculture (verified from memory)
-2. Direct yield impacts (web search required)
-3. Adaptation strategies (Wikipedia + web synthesis)
-
-Evidence Collected:
-• Web search results (high confidence)
-• Wikipedia article (medium confidence)
-• Previous research (memory, high similarity)
-
-Verification:
-- Confidence: 0.78
-- Evidence gaps: "More recent agricultural data needed"
-- Recommendation: Synthesize
-
-Final Answer:
-## Research Question: What are the impacts of climate change on agriculture and what adaptation strategies work best?
-
-**Findings:**
-1. Rising temperatures reduce yields by 8-12% in staple crops [Strong support]
-2. Changing precipitation patterns threaten water security [Moderate support]
-3. Extreme weather events increase crop failure risk [Moderate support]
-4. **Adaptation strategies:** Drought-resistant varieties show 15-20% yield improvement [Strong support]
-
-**Evidence Summary:** Temperature rise data | Yield loss statistics | Adaptation success rates (3 verified sources)
-
-**Confidence:** Moderate confidence (0.78)
-
-**Limitations:** Additional recent agricultural impact studies from 2024-2025 recommended for higher confidence.
-
-**Citations:** [WEB] USDA Climate Report (2023) - [WIKIPEDIA] Climate Change Impacts - [MEMORY] Previous research on temperature effects
-
-Research synthesis completed with 4 evidence items. Trace exported for detailed execution history.
-```
+Traces are exported as JSON to `./research_traces/trace_<research_id>_<timestamp>.json`. They include duration, status, iteration number, and per-event metadata.
 
 ## Evaluation
 
-The v2.0 system includes a comprehensive evaluation framework:
+`evaluation.py` provides `BenchmarkSuite` and a comparative runner. It is scaffolding for running repeated experiments — not a published benchmark. Use it to test changes against your own query sets; do not treat its results as general benchmarks of the system.
 
-### Benchmark Categories
+## Installation (Windows)
 
-1. **Basic Accuracy**: Correct identification of key concepts
-2. **Evidence Quality**: Source diversity and relevance
-3. **Confidence Calibration**: Alignment of confidence scores with actual accuracy
-4. **Memory Utilization**: Effective use of persistent knowledge
-5. **Performance**: Response time and resource efficiency
+```powershell
+cd E:\myfirstaiagent
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
 
-### Comparison with v1.0
+## Environment
 
-| Metric | v1.0 | v2.0 | Improvement |
-|--------|------|------|-------------|
-| Answer Correctness | ~60% | ~80% | +20% |
-| Source Verification | None | 85% | +85% |
-| Memory Integration | Disconnected | Automatic | +100% |
-| Iteration Control | None | Bounded | +100% |
-| Evidence Quality | Limited | Comprehensive | +200% |
+Create a `.env` file in the project root (do not commit it):
 
-### Current Limitations
+```
+GROQ_API_KEY=your_groq_api_key_here
+```
 
-- **Single Agent**: No multi-agent collaboration
-- **Contradiction Detection**: Heuristic-based, not NLP-powered
-- **Memory Pruning**: Monotonic growth (manual cleanup required)
-- **External APIs**: Dependent on third-party services
-- **Complexity**: Higher computational requirements than v1.0
+Get a free key at https://console.groq.com. The default model is `qwen/qwen3.6-27b`. The `.env.example` file is a safe template.
 
-## Future Work
+## Usage
 
-1. **Multi-Agent Architecture**: Specialized agents for different domains
-2. **Advanced Contradiction Resolution**: NLP-based semantic comparison
-3. **Memory Management**: Automatic pruning and knowledge organization
-4. **Cross-Domain Integration**: Better handling of interdisciplinary research
-5. **Real-time Adaptation**: Dynamic strategy adjustment during research
-
-## Requirements
+### CLI
 
 ```bash
-# Core dependencies
-python>=3.11
-langchain>=1.2.3
-langchain-community>=0.4.1
-langchain-chroma>=1.1.0
-langchain-huggingface>=0.1.0
-chromadb>=1.4.0
-sentence-transformers>=5.2.0
-
-# Additional tools
-streamlit>=1.29.0  # For web UI (optional)
+python main.py
 ```
+
+You will be prompted for a query. The agent runs the full research loop, prints the final answer, and writes a JSON trace under `research_traces/`.
+
+### Streamlit
+
+Always invoke Streamlit from the active virtual environment:
+
+```bash
+python -m streamlit run streamlit_ui.py
+```
+
+Open the URL it prints (typically `http://localhost:8501`). The UI shows the query, the final answer, evidence, sources, the status (`success` / `degraded` / `partial` / `insufficient_evidence`), and a trace timeline.
+
+### Tests
+
+```bash
+python -m pytest tests/ -v
+```
+
+The suite covers state models, configuration, provenance, tracing, planner fallbacks, synthesizer, verifier, the executor, and an end-to-end integration test.
+
+## Project structure
+
+```
+agentic-rag-researcher/
+├── state.py               # Typed state and evidence models
+├── config.py              # Declarative configuration
+├── memory.py              # ChromaDB + HuggingFace memory (with TF-IDF fallback)
+├── planner.py             # Query decomposition
+├── executor.py            # Memory search + external retrieval + evidence collection
+├── verifier.py            # Evidence verification and confidence scoring
+├── synthesis.py           # Final answer construction
+├── provenance.py          # Source tracking and citations
+├── tracing.py             # Trace event export
+├── tools.py               # Web, Wikipedia, knowledge-base, report tools
+├── research_agent.py      # Orchestrator
+├── main.py                # CLI entry point
+├── streamlit_ui.py        # Web UI
+├── evaluation.py          # Benchmark scaffolding
+├── requirements.txt
+├── README.md
+├── STATUS.md
+├── QUICK_START.md
+├── CONTRIBUTING.md
+├── LICENSE
+├── .env.example
+├── tests/
+│   └── test_v2.py
+├── docs/
+│   ├── RAG_ARCHITECTURE.md
+│   ├── RAG_GUIDE.md
+│   ├── RAG_IMPLEMENTATION_SUMMARY.md
+│   ├── RAG_SOLUTION.md
+│   └── RAG_VISUAL_OVERVIEW.md
+└── examples/
+    └── sample_research_report.md
+```
+
+`research_db/`, `research_traces/`, `__pycache__/`, `.pytest_cache/`, and `.env` are excluded by `.gitignore` and never committed.
+
+## Known limitations
+
+- **Groq free-tier rate limits** constrain LLM-based planning. The planner falls back to a heuristic decomposition that splits on `and` and otherwise treats the query as a single sub-question. This is reliable but less expressive than the LLM path.
+- **Qwen is a thinking model.** On Groq, the LLM clients set `reasoning_format="hidden"` so the chain-of-thought stays in reasoning tokens and only the final answer is returned. If you switch to a non-thinking model, the parameter is still accepted as `None`.
+- **Confidence is heuristic**, not a calibrated probability. It is useful for ranking, not as an absolute correctness signal.
+- **Contradiction detection is keyword/heuristic**, not semantic. It catches obvious negation patterns and miss-aligned indicator sets, but not subtle conflicts.
+- **Memory has no automatic pruning.** Old findings accumulate. Delete `research_db/` if you want a clean slate.
+- **Single-agent.** No multi-agent collaboration or debate.
+
+## Future work
+
+- Swap the heuristic planner for a rate-limit-aware LLM planner.
+- Replace keyword contradiction detection with embedding-based comparison.
+- Add a memory-pruning pass that down-weights low-relevance, stale entries.
+- Add a tiny evaluation harness for regressions: run a fixed query set on each commit.
+- Add structured tool-calling (function-calling) so the LLM can drive retrieval explicitly, instead of the orchestrator pre-allocating web + Wikipedia per sub-question.
 
 ## License
 
-MIT License - See LICENSE file for details
-
----
-
-**Built with ❤️ for AI engineering interviews**
-
-This project demonstrates enterprise-level AI engineering capabilities including:
-- Full-stack RAG architecture
-- Cognitive reasoning with memory
-- Production-ready code patterns
-- Comprehensive testing
-- Professional documentation
-- Evaluation frameworks
+MIT. See `LICENSE`.

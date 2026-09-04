@@ -79,7 +79,7 @@ class Verifier:
 
         # Step 7: Determine verification status
         status = self._determine_status(
-            confidence_score, gaps, contradictions
+            state, confidence_score, gaps, contradictions
         )
 
         duration_ms = (time.time() - start_time) * 1000
@@ -369,7 +369,8 @@ class Verifier:
         return "research_more"
 
     def _determine_status(
-            self, confidence_score: float,
+            self, state: ResearchState,
+            confidence_score: float,
             gaps: List[str],
             contradictions: List[Dict]) -> VerificationStatus:
         """
@@ -387,11 +388,12 @@ class Verifier:
         if len(gaps) > 2:
             return VerificationStatus.INSUFFICIENT
 
-        if len(state.evidence if 'state' in dir() else []) == 0:
+        # Check if we have any evidence
+        if len(state.evidence) == 0:
             return VerificationStatus.INSUFFICIENT
 
-        # Check evidence count
-        if 'state' in dir() and len(state.evidence) < 2:
+        # Check if we have minimum evidence
+        if len(state.evidence) < 2:
             return VerificationStatus.INSUFFICIENT
 
         return VerificationStatus.VERIFIED  # Default to verified with low confidence

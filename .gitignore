@@ -56,3 +56,4 @@ htmlcov/
 # Output files
 research_output.txt
 research_db/
+research_traces/

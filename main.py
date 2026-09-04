@@ -66,6 +66,7 @@ def main():
         print("\n" + "-" * 50)
         print("RESEARCH METADATA")
         print("-" * 50)
+        print(f"Research Status: {result.get('status', 'unknown').upper()}")
         print(f"Research ID: {result['research_id']}")
         print(f"Confidence: {result['confidence']:.2f}")
         print(f"Iterations: {result['iterations']}")
@@ -75,6 +76,7 @@ def main():
         print(f"Sources: {result['sources']['count']}")
         print(f"Memory Hits: {result['metrics']['memory_hits']}")
         print(f"Tool Calls: {result['metrics']['tool_calls']}")
+        print(f"Verification: {result['metrics']['verification_status']}")
 
         if result['citations']:
             print("\nCITATIONS:")
@@ -90,9 +92,17 @@ def main():
             print(f"\nTrace exported to: {result['trace_location']}")
 
     else:
-        print(f"\nResearch failed: {result['error']}")
-        print(f"Error type: {result['error_type']}")
-        print(f"Iterations completed: {result['iterations_completed']}")
+        # Insufficient evidence - report truthfully
+        if 'error' in result:
+            print(f"\nResearch failed: {result['error']}")
+            print(f"Error type: {result['error_type']}")
+            print(f"Iterations completed: {result['iterations_completed']}")
+        else:
+            print(f"\nResearch did not collect sufficient evidence.")
+            print(f"Status: {result.get('status', 'insufficient_evidence')}")
+            print(f"Evidence collected: {result.get('evidence', {}).get('count', 0)} items")
+            if result.get('answer'):
+                print(f"\n{result['answer']}")
 
 
 def run_batch(queries: list[str]) -> list[dict]:

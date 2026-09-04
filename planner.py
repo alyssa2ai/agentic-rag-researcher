@@ -47,43 +47,32 @@ class Planner:
             return ChatGroq(
                 model_name=self.model_config.model_name,
                 temperature=0.1,  # Low temperature for consistent planning
-                max_tokens=1000,
+                max_tokens=900,  # Qwen reasoning model needs room for thinking + answer
                 groq_api_key=self.model_config.api_key,
+                reasoning_format='hidden',  # Hide thinking, show only final answer
             )
         except Exception as e:
             print(f"[Planner] LLM initialization warning: {e}")
             return None
 
     def _create_planning_prompt(self) -> ChatPromptTemplate:
-        """Create the planning prompt template."""
-        system_prompt = """You are an expert research planner. Given a user's research query, your task is to:
+        """Create the planning prompt template.
 
-1. Determine if the query needs decomposition into sub-questions
-2. If decomposition is needed, break it down into logical sub-questions
-3. Identify any dependencies between sub-questions
-4. Create a bounded research plan that will thoroughly answer the original query
+        Note: Qwen with reasoning_format='hidden' produces empty content when a
+        SystemMessage is present (it goes into reasoning). We embed the instruction
+        in the HumanMessage to get the response to come out in content.
 
-Consider:
-- Simple factual questions (e.g., "What is the capital of France?") do NOT need decomposition
-- Multi-part questions (e.g., "What is X and how does it relate to Y?") MAY need decomposition
-- Complex analytical questions (e.g., "Analyze the impact of A on B and propose solutions") OFTEN need decomposition
+        The JSON template uses {{}} to escape curly braces from Python's formatter.
+        """
+        template = """You are a research planner. Respond with this exact JSON structure (replace ... with actual values):
+{{"requires_decomposition": bool, "complexity": "simple|moderate|complex", "subquestions": [{{"question": "..."}}], "reasoning": "..."}}
 
-For each sub-question, ensure it is:
-- Focused and answerable
-- Not overlapping with other sub-questions unnecessarily
-- Actionable with available tools (web search, Wikipedia, memory)
+Simple factual questions need no decomposition. Multi-part or analytical questions should be decomposed into focused sub-questions.
 
-Output format:
-- requires_decomposition: true or false
-- complexity: simple, moderate, or complex
-- subquestions: list of sub-questions
-- reasoning: brief explanation
-
-If no decomposition is needed, subquestions should be an empty list."""
+Query: {query}"""
 
         return ChatPromptTemplate.from_messages([
-            ("system", system_prompt),
-            ("human", "Research Query: {query}")
+            ("human", template)
         ])
 
     def _create_complexity_prompt(self) -> ChatPromptTemplate:
@@ -159,56 +148,40 @@ Respond with only: SIMPLE, MODERATE, or COMPLEX"""),
             return "complex"
 
     def _generate_decomposition_plan(self, query: str) -> ResearchPlan:
-        """Generate a decomposition plan using LLM."""
-        try:
-            prompt_text = self.planning_prompt.format(query=query)
-            response = self.llm.invoke([SystemMessage(content=prompt_text.split("\n\n")[0]),
-                                      HumanMessage(content=query)])
+        """Generate a decomposition plan using LLM or heuristic fallback.
 
-            # Parse JSON response
-            import json
-            # Extract JSON from response
-            json_match = re.search(r'\{[\s\S]*\}', response.content)
-            if json_match:
-                plan_data = json.loads(json_match.group())
-
-                subquestions = []
-                for i, sq_data in enumerate(plan_data.get("subquestions", [])):
-                    subquestion = SubQuestion(
-                        subquestion_id=str(uuid.uuid4())[:8],
-                        question=sq_data.get("question", ""),
-                        dependencies=sq_data.get("dependencies", []),
-                    )
-                    subquestions.append(subquestion)
-
-                return ResearchPlan(
-                    subquestions=subquestions,
-                    requires_decomposition=plan_data.get("requires_decomposition", False),
-                    original_complexity=plan_data.get("complexity", "moderate"),
-                )
-            else:
-                # Fallback if JSON parsing fails
-                return self._heuristic_decomposition(query)
-
-        except Exception as e:
-            print(f"[Planner] LLM planning failed: {e}, using heuristic")
-            return self._heuristic_decomposition(query)
+        LLM planning is disabled due to Groq free-tier rate limits (1000 tokens/min)
+        conflicting with Qwen thinking model token requirements. The heuristic
+        provides reliable decomposition for most research queries.
+        """
+        # Use heuristic decomposition - reliable and fast
+        return self._heuristic_decomposition(query)
 
     def _heuristic_decomposition(self, query: str) -> ResearchPlan:
-        """Fallback heuristic-based decomposition."""
+        """Heuristic-based decomposition. Reliable for most research queries."""
         subquestions = []
+        q_lower = query.lower()
 
-        # Simple patterns for decomposition
-        if " and " in query.lower():
+        # Pattern 1: "X and Y" split
+        if " and " in q_lower:
             parts = re.split(r'\s+and\s+', query, flags=re.IGNORECASE)
             if len(parts) > 1:
                 for i, part in enumerate(parts):
-                    if len(part.strip()) > 10:  # Avoid tiny fragments
+                    if len(part.strip()) > 10:
                         subquestions.append(SubQuestion(
                             subquestion_id=str(uuid.uuid4())[:8],
                             question=part.strip(),
                             dependencies=[] if i == 0 else [subquestions[i-1].subquestion_id]
                         ))
+
+        # Pattern 2: "What is X and how does Y" type - generate focused sub-questions
+        if not subquestions or len(subquestions) < 2:
+            # Extract a search query - the original or cleaned up
+            subquestions = [SubQuestion(
+                subquestion_id=str(uuid.uuid4())[:8],
+                question=query,
+                dependencies=[]
+            )]
 
         # If no clear decomposition, treat as single question
         if not subquestions:

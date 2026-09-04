@@ -12,9 +12,9 @@ from pathlib import Path
 class ModelConfig:
     """LLM model configuration."""
     provider: str = "groq"  # groq, anthropic, openai
-    model_name: str = "llama-3.3-70b-versatile"
+    model_name: str = "qwen/qwen3.6-27b"  # Default model - change if needed
     temperature: float = 0.1
-    max_tokens: int = 4096
+    max_tokens: int = 600  # Stay under Groq free-tier output limit (1000 tokens/min)
     timeout_seconds: int = 60
     api_key: Optional[str] = None
 
@@ -30,12 +30,22 @@ class ModelConfig:
 
 @dataclass
 class MemoryConfig:
-    """Vector memory configuration."""
+    """Vector memory configuration.
+
+    similarity_threshold is the MINIMUM normalized similarity (0..1) required
+    for a memory hit to be accepted as evidence. Hits below this are rejected.
+
+    Note: similarity is derived from ChromaDB L2 distance via:
+        similarity = 1 / (1 + distance)
+    where distance=0 means identical and distance=inf means completely unrelated.
+    A threshold of 0.40 corresponds to accepting documents with L2 distance <= 1.5,
+    which is empirically a reasonable cut-off for all-MiniLM-L6-v2 cosine-L2 distances.
+    """
     persist_directory: str = "./research_db"
     embedding_model: str = "all-MiniLM-L6-v2"
     collection_name: str = "research_memory"
     retrieval_k: int = 5
-    similarity_threshold: float = 0.6
+    similarity_threshold: float = 0.40
     max_memory_per_query: int = 10
 
 
@@ -88,7 +98,7 @@ class Config:
         return cls(
             model=ModelConfig(
                 provider=os.getenv("LLM_PROVIDER", "groq"),
-                model_name=os.getenv("LLM_MODEL", "llama-3.3-70b-versatile"),
+                model_name=os.getenv("LLM_MODEL", "qwen/qwen3.6-27b"),
                 temperature=float(os.getenv("LLM_TEMPERATURE", "0.1")),
                 max_tokens=int(os.getenv("LLM_MAX_TOKENS", "4096")),
             ),

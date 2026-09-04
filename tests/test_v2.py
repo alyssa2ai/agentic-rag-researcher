@@ -129,7 +129,7 @@ class TestConfig(unittest.TestCase):
     def test_default_config(self):
         """Test default configuration values."""
         config = Config()
-        self.assertEqual(config.model.model_name, "llama-3.3-70b-versatile")
+        self.assertEqual(config.model.model_name, "qwen/qwen3.6-27b")
         self.assertEqual(config.research.max_iterations, 3)
         self.assertEqual(config.research.confidence_threshold, 0.7)
         self.assertTrue(config.research.enable_memory)
@@ -210,38 +210,57 @@ class TestTraceManager(unittest.TestCase):
     """Test trace management."""
 
     def test_record_event(self):
-        """Test recording trace events."""
+        """Test recording trace events on state."""
         manager = TraceManager()
+        state = ResearchState()
         event_id = manager.record_event(
+            state=state,
             event_type="test",
             component="test_component",
             status="started",
             metadata={"key": "value"}
         )
         self.assertIsNotNone(event_id)
-        self.assertEqual(len(manager.events), 1)
+        self.assertEqual(len(state.trace_events), 1)
 
     def test_complete_event(self):
         """Test completing a timed event."""
         manager = TraceManager()
+        state = ResearchState()
         event_id = manager.record_event(
+            state=state,
             event_type="test",
             component="test",
             status="started"
         )
-        manager.complete_event(event_id, {"result": "success"})
-        completed = manager.events[0]
-        self.assertEqual(completed["status"], "completed")
-        self.assertIn("result", completed["metadata"])
+        manager.complete_event(state, event_id, {"result": "success"})
+        completed = state.trace_events[0]
+        self.assertEqual(completed.status, "completed")
+        self.assertIn("result", completed.metadata)
 
     def test_get_summary(self):
         """Test getting trace summary."""
         manager = TraceManager()
-        manager.record_event("test", "comp", "started")
-        manager.record_event("test", "comp", "completed")
-        summary = manager.get_summary()
+        state = ResearchState()
+        manager.record_event(state, "test", "comp", "started")
+        manager.record_event(state, "test", "comp", "completed")
+        summary = manager.get_summary(state)
         self.assertEqual(summary["total_events"], 2)
         self.assertEqual(summary["by_status"]["completed"], 1)
+
+    def test_export_trace_contains_events(self):
+        """Test that exported trace file contains the events from state."""
+        manager = TraceManager()
+        state = ResearchState(research_id="rt1")
+        manager.record_event(state, "research_started", "agent", "started")
+        manager.record_event(state, "plan_created", "planner", "completed")
+        path = manager.export_trace(state, "rt1")
+        self.assertIsNotNone(path)
+        import os, json
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual(data["summary"]["total_events"], 2)
+        self.assertEqual(len(data["events"]), 2)
 
 
 class TestPlanner(unittest.TestCase):

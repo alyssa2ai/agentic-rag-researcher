@@ -7,6 +7,7 @@ and evidence collection.
 
 import asyncio
 import time
+import uuid
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -44,8 +45,9 @@ class ResearchExecutor:
             return ChatGroq(
                 model_name=config.model.model_name,
                 temperature=0.3,
-                max_tokens=2048,
+                max_tokens=600,  # Stay under Groq free-tier output limit
                 groq_api_key=config.model.api_key,
+                reasoning_format='hidden',  # Hide thinking output
             )
         except Exception as e:
             print(f"[Executor] LLM initialization warning: {e}")
@@ -135,34 +137,69 @@ class ResearchExecutor:
 
     def _search_memory(self, state: ResearchState,
                       subquestion: SubQuestion) -> List[Dict]:
-        """Search semantic memory for relevant information."""
+        """Search semantic memory for relevant information.
+
+        Retrieves top-k candidate memories, then applies a relevance
+        threshold (config.memory.similarity_threshold). Only hits with
+        similarity >= threshold are accepted as evidence; the rest are
+        rejected and recorded in the trace.
+        """
         try:
             trace_event = state.add_trace_event(
                 event_type="memory_search",
                 component="executor",
                 status="started",
-                metadata={"query": subquestion.question}
+                metadata={
+                    "query": subquestion.question,
+                    "k": config.memory.retrieval_k,
+                    "threshold": config.memory.similarity_threshold,
+                }
             )
 
             start_time = time.time()
             memory_result = self.memory.search(
                 query=subquestion.question,
                 k=config.memory.retrieval_k,
-                threshold=config.memory.similarity_threshold
             )
             duration = (time.time() - start_time) * 1000
+
+            threshold = config.memory.similarity_threshold
+            accepted_hits = []
+            rejected_hits = []
+            for hit in memory_result.hits:
+                if hit.similarity >= threshold:
+                    accepted_hits.append(hit)
+                else:
+                    rejected_hits.append(hit)
 
             # Update trace
             trace_event.status = "completed"
             trace_event.duration_ms = duration
             trace_event.metadata.update({
                 "hits_found": len(memory_result.hits),
-                "retrieval_time_ms": duration
+                "accepted": len(accepted_hits),
+                "rejected": len(rejected_hits),
+                "retrieval_time_ms": duration,
             })
 
-            # Convert memory hits to evidence format
+            # Record rejected memories in trace so the rejection is auditable
+            for hit in rejected_hits:
+                state.add_trace_event(
+                    event_type="memory_rejected",
+                    component="executor",
+                    status="completed",
+                    metadata={
+                        "query": subquestion.question,
+                        "similarity": hit.similarity,
+                        "threshold": threshold,
+                        "source_id": hit.source_id,
+                        "reason": "below_similarity_threshold",
+                    }
+                )
+
+            # Convert accepted hits to evidence format
             evidence_list = []
-            for hit in memory_result.hits:
+            for hit in accepted_hits:
                 source = Source(
                     source_id=hit.source_id,
                     source_type=SourceType.MEMORY,
@@ -177,9 +214,13 @@ class ResearchExecutor:
                     source=source,
                     subquestion_id=subquestion.subquestion_id,
                     relevance_score=hit.similarity,
-                    confidence=hit.similarity * 0.9  # Memory evidence slightly discounted
+                    confidence=hit.similarity
                 )
                 evidence_list.append(evidence)
+
+                # Add to state
+                state.evidence.append(evidence)
+                state.sources.append(source)
 
                 # Track retrieval
                 state.retrieved_memories.append({
@@ -253,13 +294,15 @@ class ResearchExecutor:
     def _web_search_task(self, query: str) -> List[Evidence]:
         """Execute web search and return evidence."""
         try:
-            result = web_search.invoke({"query": query})
-            if result and not result.startswith("["):  # Check if not an error
+            timeout = getattr(config.retrieval, 'web_search_timeout', 15)
+            result = web_search(query, timeout_seconds=timeout)
+            # Reject error messages and empty/no-results results
+            if result and not result.startswith("[") and "no results found" not in result.lower() and "error" not in result.lower():
                 source = Source(
                     source_id=f"web_{uuid.uuid4().hex[:8]}",
                     source_type=SourceType.WEB,
                     content=result[:1000],  # Truncate for storage
-                    url=None,  # Would need to extract from result in real implementation
+                    url=None,
                     title=f"Web search results for: {query}",
                     retrieved_at=datetime.now(),
                     subquestion_id=""
@@ -269,8 +312,8 @@ class ResearchExecutor:
                     evidence_id=f"web_{uuid.uuid4().hex[:8]}",
                     content=result,
                     source=source,
-                    subquestion_id="",  # Will be set by caller
-                    relevance_score=0.8,  # Default relevance for web search
+                    subquestion_id="",
+                    relevance_score=0.8,
                     confidence=0.75
                 )
                 return [evidence]
@@ -281,8 +324,14 @@ class ResearchExecutor:
     def _wiki_task(self, query: str) -> List[Evidence]:
         """Execute Wikipedia lookup and return evidence."""
         try:
-            result = wiki_lookup.invoke({"query": query})
-            if result and not result.startswith("["):  # Check if not an error
+            timeout = getattr(config.retrieval, 'web_search_timeout', 15)
+            result = wiki_lookup(query, timeout_seconds=timeout)
+            # Reject error messages and no-results responses
+            if result and not result.startswith("["):
+                # Check for error patterns
+                result_lower = result.lower()
+                if any(x in result_lower for x in ["no wikipedia", "error", "timeout", "disambiguation needed"]):
+                    return []
                 source = Source(
                     source_id=f"wiki_{uuid.uuid4().hex[:8]}",
                     source_type=SourceType.WIKIPEDIA,
@@ -298,7 +347,7 @@ class ResearchExecutor:
                     content=result,
                     source=source,
                     subquestion_id="",
-                    relevance_score=0.85,  # Wikipedia generally high quality
+                    relevance_score=0.85,
                     confidence=0.8
                 )
                 return [evidence]
@@ -365,9 +414,11 @@ class ResearchExecutor:
                 "search_time_ms": duration
             })
 
-            # Set subquestion ID on evidence
+            # Set subquestion ID on evidence and add to state
             for ev in evidence:
                 ev.subquestion_id = subquestion.subquestion_id
+                state.evidence.append(ev)
+                state.sources.append(ev.source)
 
             return evidence
 
@@ -386,6 +437,17 @@ class ResearchExecutor:
         """Combine memory and external evidence, removing duplicates."""
         # Combine all evidence
         all_evidence = memory_evidence + external_evidence
+
+        # If external searches failed/returned nothing, still use memory evidence
+        if external_evidence and not memory_evidence:
+            # External returned something but memory didn't - use external
+            pass
+        elif memory_evidence and not external_evidence:
+            # Memory had results but external failed - use memory (already in all_evidence)
+            pass
+        elif not external_evidence and not memory_evidence:
+            # Both empty - nothing to combine
+            pass
 
         # Simple deduplication based on content similarity
         # In a real system, you might use more sophisticated methods

@@ -56,8 +56,9 @@ class ResearchAgent:
             return ChatGroq(
                 model_name=config.model.model_name,
                 temperature=config.model.temperature,
-                max_tokens=config.model.max_tokens,
+                max_tokens=600,  # Stay under Groq free-tier output limit
                 groq_api_key=config.model.api_key,
+                reasoning_format='hidden',  # Hide thinking output
             )
         except Exception as e:
             print(f"[ResearchAgent] LLM initialization warning: {e}")
@@ -65,7 +66,10 @@ class ResearchAgent:
 
     def create_empty_state(self) -> ResearchState:
         """Create an empty research state for a new session."""
-        return ResearchState()
+        return ResearchState(
+            max_iterations=config.research.max_iterations,
+            confidence_threshold=config.research.confidence_threshold,
+        )
 
     def run(self, query: str, state: Optional[ResearchState] = None) -> dict:
         """
@@ -140,8 +144,9 @@ class ResearchAgent:
     def _execute_iteratively(self, state: ResearchState) -> ResearchState:
         """Execute research with iterative refinement."""
         iteration = 0
+        max_iter = config.research.max_iterations  # Use config, not state
 
-        while iteration < state.max_iterations:
+        while iteration < max_iter:
             state.iteration = iteration + 1
 
             # Check verification from previous iteration
@@ -158,13 +163,15 @@ class ResearchAgent:
                         sq.status = "completed"
 
             # Verify evidence and determine next steps
-            state = self.verifier.verify(state)
+            # Note: verify() mutates state in place and returns the VerificationResult;
+            # do NOT reassign the local `state` to the returned object.
+            self.verifier.verify(state)
 
             # Check if we should continue
             if state.verification_result.recommendation == "synthesize":
                 if state.verification_result.confidence_score >= config.research.confidence_threshold:
                     break
-                elif iteration >= state.max_iterations - 1:
+                elif iteration >= max_iter - 1:
                     # Final iteration, must synthesize
                     break
 
@@ -207,13 +214,31 @@ class ResearchAgent:
 
     def _format_result(self, state: ResearchState, result: SynthesisResult) -> dict:
         """Format the final result for output."""
+        # Determine research status based on evidence quality
+        evidence_count = len(state.evidence)
+        verification_status = (
+            state.verification_result.status.value
+            if state.verification_result else "none"
+        )
+        confidence = result.confidence_score
+
+        if evidence_count == 0 or verification_status == "insufficient":
+            research_status = "insufficient_evidence"
+        elif verification_status == "verified" and confidence >= 0.7:
+            research_status = "success"
+        elif evidence_count >= 2 and confidence >= 0.4:
+            research_status = "degraded"  # Process completed but quality is lower
+        else:
+            research_status = "partial"
+
         return {
-            "success": True,
+            "success": research_status != "insufficient_evidence",  # False only if no evidence
+            "status": research_status,  # 'success', 'degraded', 'partial', 'insufficient_evidence'
             "query": state.original_query,
             "answer": result.final_answer,
             "confidence": result.confidence_score,
             "evidence": {
-                "count": len(state.evidence),
+                "count": evidence_count,
                 "verified_count": sum(1 for e in state.evidence if e.confidence >= 0.7),
                 "by_source": self._get_evidence_by_source(state.evidence)
             },
@@ -228,7 +253,7 @@ class ResearchAgent:
                 "total_time_ms": self._get_total_time(state),
                 "tool_calls": len(state.tool_calls),
                 "memory_hits": len(state.retrieved_memories),
-                "verification_status": state.verification_result.status.value if state.verification_result else "none"
+                "verification_status": verification_status
             },
             "limitations": result.unsupported_claims,
             "citations": result.citations,
@@ -266,7 +291,7 @@ class ResearchAgent:
     def _export_trace_if_needed(self, state: ResearchState) -> Optional[str]:
         """Export trace if tracing is enabled."""
         if config.observability.tracing_enabled:
-            return self.trace_manager.export_trace(state.research_id)
+            return self.trace_manager.export_trace(state, state.research_id)
         return None
 
     def _get_total_time(self, state: ResearchState) -> int:
